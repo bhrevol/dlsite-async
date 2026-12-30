@@ -46,8 +46,10 @@ Async DLsite Play API
   - Video files may be resized to smaller resolution and re-encoded
   - Play API returns an m3u8 HLS stream playlist for videos. Downloading the
     HLS video segments is not supported.
-- Supports de-scrambling downloaded images (from book type works)
+- Supports optional de-scrambling of downloaded images (from book type works)
   - Image de-scrambling requires installation with `dlsite-async[pil]`
+  - Scrambled tile order can also be retrieved for de-scrambling original images in
+    external tools (or for rendering) without additional re-compression in dlsite-async.
 - Supports downloading Comic Viewer ebook formats (`ebook_fixed`, `ebook_voicecomic`,
   `ebook_webtoon`, `voicecomic_v2` PlayFile types)
   - For `ebook_voicecomic` and `voicecomic_v2` works, audio for each page is downloaded
@@ -414,6 +416,54 @@ Download CSR-R reflowable-layout Epub Viewer work as `.epub` file to the current
 ...             async with EpubReflowableSession(play_api, tree, playfile) as epub:
 ...                     await epub.download_epub(epub_dir, mkdir=True, force=True)
 >>> asyncio.run(f())
+```
+
+## External image de-scrambling
+
+When downloading images from DLsite Play with `descramble=True`, the downloaded image
+will be recompressed by dlsite-async after descrambling, which results in some loss of
+image quality. dlsite-async exposes `ScrambleInfo` and `ScrambleTile` dataclasses to
+allow the user to download an DLsite Play images directly (with `descramble=False`), and
+then descramble the image at render time (without introducting additional recompression).
+
+`ScrambleInfo` and `ScrambleTile` are dataclasses and can be serialized to dict with the
+standard library `dataclasses.asdict` (which can then be serizialized to other formats
+such as JSON) if the user needs to export scramble information into external (non-Python)
+tools.
+
+`ScrambleInfo` behaves the same regardless of scramble method (so the user does not need
+to implement separate behavior for Play downloaders that use different scramble methods).
+
+Currently this works for:
+
+- Legacy playfile image Mersenne Twister PRNG scramble
+- CSR Epub viewer tiles
+
+Refer to the [documentation](https://dlsite-async.readthedocs.io/en/latest/reference.html#dlsite_async.ScrambleInfo)
+for specifics on `ScrambleInfo` and `ScrambleTile`.
+
+### Example descramble implementation using PIL/Pillow:
+
+In this example, `scramble_info` should be a `dlsite_async.ScrambleInfo` instance from
+either `PlayFile.scramble_info` or `EpubSession.get_page_scramble_info()`.
+
+```py
+with Image.open(path) as im:
+    new_im = im.copy()
+    for tile in scramble_info.tiles:
+        tile_im = im.crop(
+            (
+                tile.scramble_x,
+                tile.scramble_y,
+                tile.scramble_x + tile.width,
+                tile.scramble_y + tile.height,
+            )
+        )
+        new_im.paste(tile_im, (tile.original_x, tile.original_y))
+    new_im = new_im.crop(
+        (0, 0, scramble_info.width, scramble_info.height)
+    )
+    # new_im now contains the descrambled image data and can be saved/rendered/etc as needed
 ```
 
 ## Contributing
